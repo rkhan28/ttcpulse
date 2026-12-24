@@ -4,8 +4,8 @@ import { useTicker } from "@/lib/hooks";
 import { Zap, TramFront, Clock, Bell, Sparkles, ArrowUpRight } from "lucide-react";
 
 export default function AboutSection() {
-  const board = useTicker();
-  const nextMin = board[0].mins;
+  const { board } = useTicker();
+  const next = board[0];
 
   return (
     <section id="about" data-rv className="max-w-site mx-auto px-[clamp(20px,5vw,64px)] pt-[100px] pb-[70px]">
@@ -54,14 +54,14 @@ export default function AboutSection() {
                   <circle cx="120" cy="180" r="5" fill="#ff5470" />
                 </svg>
                 <div className="absolute left-2.5 right-2.5 bottom-2.5 px-[13px] py-[11px] rounded-[14px] flex items-center gap-2.5" style={{ background: "rgba(10,10,14,.8)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", border: "1px solid rgba(255,255,255,.12)" }}>
-                  <span className="inline-flex items-center justify-center min-w-[34px] h-[34px] px-2 rounded-[9px] font-bold text-[12px] text-white" style={{ background: "#D71920" }}>939</span>
-                  <div className="flex-1">
-                    <div className="text-[12px] font-semibold">Finch West</div>
-                    <div className="text-[10px] text-white/45">Eastbound</div>
+                  <span className="inline-flex items-center justify-center min-w-[34px] h-[34px] px-2 rounded-[9px] font-bold text-[12px] text-white" style={{ background: next?.color ?? "#D71920" }}>{next?.badge ?? "TTC"}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-semibold truncate">{next?.dest ?? "Finch West Station"}</div>
+                    <div className="text-[10px] text-white/45 truncate">{next?.dir ?? "Waiting for predictions"}</div>
                   </div>
                   <div className="text-right">
-                    <div className="font-mono text-[16px] font-semibold leading-none" style={{ color: "#4ADE80" }}>{nextMin}</div>
-                    <div className="text-[9px] text-white/45">min</div>
+                    <div className="font-mono text-[16px] font-semibold leading-none" style={{ color: "#4ADE80" }}>{next?.mins ?? "–"}</div>
+                    <div className="text-[9px] text-white/45">{next?.unit ?? "min"}</div>
                   </div>
                 </div>
               </div>

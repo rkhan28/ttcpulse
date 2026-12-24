@@ -31,7 +31,11 @@ export default function AlertsCenter() {
   const disruptions = all.filter((a) => a.kind === "alert" || a.kind === "accessibility");
   const topRoutes = Array.from(new Set(disruptions.map((a) => a.routes.split(",")[0].trim()).filter(Boolean))).slice(0, 4);
   const summary =
-    all.length === 0
+    status === "loading"
+      ? "Checking the TTC alerts feed…"
+      : status === "error" && all.length === 0
+      ? "The TTC alerts feed can\u2019t be reached, so current service is unknown. Check ttc.ca before you travel."
+      : all.length === 0
       ? "All TTC service is running normally right now — no active alerts."
       : `${disruptions.length} active ${disruptions.length === 1 ? "alert" : "alerts"}${majors.length ? ` (${majors.length} major)` : ""}${topRoutes.length ? ` affecting ${topRoutes.join(", ")}` : ""}, plus ${changes.length} planned service ${changes.length === 1 ? "change" : "changes"}. Live from ttc.ca.`;
 
@@ -97,7 +101,7 @@ export default function AlertsCenter() {
         {degraded && status !== "loading" && (
           <div className="inline-flex items-center gap-2 mt-[18px] px-3 py-2 rounded-full text-[12px] text-white/70" style={{ border: "1px solid rgba(245,158,11,.4)" }}>
             <WifiOff size={13} strokeWidth={2} color="#F59E0B" />
-            Live alerts feed unavailable — showing the latest known status.
+            {all.length ? "Alerts feed interrupted. Showing the last update received." : "Alerts feed unavailable. Retrying."}
           </div>
         )}
 
@@ -135,13 +139,13 @@ export default function AlertsCenter() {
             </div>
           ))}
 
-          {!loading && alerts.length === 0 && (
+          {!loading && alerts.length === 0 && status !== "error" && (
             <div className="rounded-[18px] px-6 py-12 text-center" style={{ background: "#0C0C0C", border: "1px solid rgba(255,255,255,.08)" }}>
               <span className="inline-flex w-[54px] h-[54px] rounded-2xl items-center justify-center" style={{ background: "rgba(22,163,74,.14)" }}>
                 <Check size={26} strokeWidth={2} color="#4ADE80" />
               </span>
-              <div className="text-[18px] font-semibold mt-4">No major disruptions right now</div>
-              <div className="text-[14px] text-white/50 mt-1.5">Nothing affecting this filter. Pulse will alert you the moment something changes.</div>
+              <div className="text-[18px] font-semibold mt-4">No alerts here right now</div>
+              <div className="text-[14px] text-white/50 mt-1.5">Nothing affecting this filter. This page refreshes every 30 seconds.</div>
             </div>
           )}
         </div>

@@ -22,7 +22,7 @@ The Content Security Policy deliberately covers only compatible directives; it i
 
 ## Data handling
 
-Chat messages and the nearest stop derived from a permitted location can be sent to OpenAI to answer a question. Coordinates are used by the application server for nearby-stop and vehicle lookup. The application does not implement a chat database. Redis receives counter keys and numeric limits only. Map tile requests go to the configured tile provider. Hosting and service providers may retain their own request metadata under their policies.
+Chat messages and the nearest stop derived from a permitted location can be sent to OpenAI to answer a question. Coordinates are used by the application server for nearby-stop lookup and trip planning, and are sent in request bodies rather than URLs. Saved commutes stay in the browser. The application does not implement a chat database. Redis receives counter keys and numeric limits only. Map tile requests go to the configured tile provider. Hosting and service providers may retain their own request metadata under their policies.
 
 Keep credentials out of public issues and logs. `.gitignore` does not remove files already tracked, and deleting a leaked secret from a file does not revoke it.
 

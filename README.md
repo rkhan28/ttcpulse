@@ -4,10 +4,11 @@ TTC Pulse brings Toronto vehicle positions, service alerts and stop predictions 
 
 ## Current features
 
-- `/map`: surface vehicle positions and nearby vehicles, subject to feed availability.
+- `/map`: every bus and streetcar the TTC is reporting, drawn as live icons. Tap one to track it, search a route or stop, or plan a direct ride.
 - `/alerts`: TTC service alerts.
 - `/ask`: optional server-side AI assistant using transit tools.
-- `/routes`: sample commute cards; saving and monitoring are not implemented.
+- `/routes`: saved commutes with the next direct rides from the live feed. Stored in the browser only.
+- Installable to a phone home screen.
 
 TTC subway vehicle tracking is not provided by the surface feed. Location requires browser permission. Predictions can be stale or unavailable; this app does not guarantee arrival times or an optimal route.
 
@@ -31,13 +32,17 @@ npm run start
 
 ## Transit data
 
-Feed URLs are configured in `.env.local.example`. The repository includes static route/stop JSON. Refresh it when needed with `npm run build:gtfs`; this command downloads external TTC data and needs network access.
+Public feed URLs are built in and can be overridden (see `.env.local.example`). The repository includes static route/stop JSON. Refresh it when needed with `npm run build:gtfs`; this command downloads external TTC data and needs network access.
 
-The map/API layer can show fallback sample data when feeds fail. Inspect the `degraded` response flag and displayed status. The AI tools do not substitute fabricated vehicles or alerts for failed requests. Home-page previews and route cards include illustrative data.
+There is no sample transit data. When a feed fails, API responses are empty with `degraded: true` and the interface says so. The server may serve its last real vehicle positions for up to five minutes; each keeps its own GPS report time. The only illustrative content is the example chat and decorative line art on the home page.
+
+Trip planning covers direct rides only: no transfers, and no subway, because the TTC publishes no live subway feed. Between GPS reports a tracked vehicle is moved along its predicted stops in straight lines, so its exact position is an estimate.
+
+The basemap is [OpenFreeMap](https://openfreemap.org) (no API key), rendered with MapLibre GL. Set `NEXT_PUBLIC_MAP_STYLE_URL` to use another MapLibre style. If the basemap cannot load, vehicles still draw on a plain background.
 
 ## Deployment
 
-Import into Vercel using the Next.js preset and `npm run build`. Existing static JSON avoids depending on a GTFS download during every deployment. Set the three public feed URLs from the environment template. For Ask Pulse, configure the server-only OpenAI and Redis credentials, then redeploy. Shared limits admit 10 assistant requests per clock minute and 100 per UTC day; unavailable usage controls block paid calls. These limits are app-wide, not per-user or a dollar cap. See [setup](docs/SETUP.md) and [security](SECURITY.md).
+Import into Vercel using the Next.js preset and `npm run build`. Existing static JSON avoids depending on a GTFS download during every deployment. The public feed URLs are built in, so the map needs no environment variables. For Ask Pulse, configure the server-only OpenAI and Redis credentials, then redeploy. Shared limits admit 10 assistant requests per clock minute and 100 per UTC day; unavailable usage controls block paid calls. These limits are app-wide, not per-user or a dollar cap. See [setup](docs/SETUP.md) and [security](SECURITY.md).
 
 ## Structure
 

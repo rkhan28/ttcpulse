@@ -165,6 +165,17 @@ export function nearestStopGroup(lat: number, lng: number): StopGroup | undefine
   return best;
 }
 
+/** stop_id -> straight-line metres, for every stop within `radius` of a point. */
+export function stopsNear(lat: number, lng: number, radius: number): Map<string, number> {
+  const out = new Map<string, number>();
+  const kx = Math.cos((lat * Math.PI) / 180);
+  for (const s of STOPS) {
+    const m = Math.hypot(s.lat - lat, (s.lon - lng) * kx) * 111_195;
+    if (m <= radius) out.set(s.id, m);
+  }
+  return out;
+}
+
 export function routeInfo(routeId: string): RouteRec | undefined {
   return ROUTES[routeId];
 }

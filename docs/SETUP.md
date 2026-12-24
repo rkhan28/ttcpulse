@@ -12,7 +12,7 @@ cp .env.local.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000`. The template already includes the public TTC feed URLs. Feed availability is separate from application availability: fallback previews are not evidence that a feed is live.
+Open `http://localhost:3000`. The template already includes the public TTC feed URLs. Feed availability is separate from application availability: the map says when a feed is down.
 
 ## 2. Create an OpenAI key
 
@@ -85,7 +85,8 @@ Check the deployed map, alerts, browser location permission and a named-stop que
 | Assistant temporarily unavailable | Redis URL/token, write permissions and database availability |
 | Usage limit message | Shared minute or UTC-day allowance has been consumed |
 | Error after the assistant starts | OpenAI billing/model access or upstream availability; errors are intentionally generic |
-| Map shows degraded/sample data | Feed URLs, upstream availability and the API's `degraded` flag |
+| Map says "No feed" | Upstream TTC availability and the API's `degraded` flag |
+| Vehicles show but streets do not | OpenFreeMap availability, or `NEXT_PUBLIC_MAP_STYLE_URL` |
 | Keys work locally but not on Vercel | Environment scope and whether a new deployment was built |
 
 See [the security notes](../SECURITY.md) for the remaining limitations and incident response.

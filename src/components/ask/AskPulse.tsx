@@ -9,8 +9,8 @@ const sevLabel = (s: string) => (s === "major" ? "Major" : s === "minor" ? "Mino
 const sevBg = (s: string) => `rgba(${s === "major" ? "220,38,38" : s === "minor" ? "245,158,11" : "37,99,235"},.14)`;
 
 export default function AskPulse() {
-  const board = useLiveBoard();
-  const { alerts, refresh, refreshing } = useAlerts();
+  const { items: board, status: boardStatus } = useLiveBoard();
+  const { alerts, refresh, refreshing, status: alertStatus } = useAlerts();
   const [chat, setChat] = useState<ChatMsg[]>([
     { role: "assistant", text: "Hi, I'm Pulse — your live TTC assistant. Ask me about arrivals, delays, or your commute." },
   ]);
@@ -126,10 +126,11 @@ export default function AskPulse() {
             <div className="flex items-center justify-between px-4 py-3.5" style={{ borderBottom: "1px solid rgba(255,255,255,.07)" }}>
               <span className="flex items-center gap-2 text-[13.5px] font-semibold">
                 <span className="w-[7px] h-[7px] rounded-full" style={{ background: "#16A34A", boxShadow: "0 0 7px #16A34A", animation: "blink 1.8s ease-in-out infinite" }} />
-                Smart arrivals
+                Running downtown now
               </span>
               <span className="font-mono text-[10.5px] text-white/40">live</span>
             </div>
+            {!board.length && <div className="px-4 py-5 text-[11.5px] text-white/50">{boardStatus === "error" ? "Can\u2019t reach the live feed." : boardStatus === "loading" ? "Loading…" : "No vehicles reporting."}</div>}
             {board.map((b) => (
               <div key={b.id} className="flex items-center gap-[11px] px-4 py-3" style={{ borderBottom: "1px solid rgba(255,255,255,.05)" }}>
                 <span className="inline-flex items-center justify-center min-w-9 h-9 px-[9px] rounded-[9px] font-bold text-[13px]" style={{ color: b.tcol, background: b.color }}>{b.badge}</span>
@@ -158,7 +159,7 @@ export default function AskPulse() {
               </div>
             </div>
             {alerts.length === 0 ? (
-              <div className="px-4 py-5 text-[11.5px] text-white/40">No active alerts right now.</div>
+              <div className="px-4 py-5 text-[11.5px] text-white/40">{alertStatus === "error" ? "Can\u2019t reach the alerts feed." : alertStatus === "loading" ? "Loading…" : "No active alerts right now."}</div>
             ) : (
               alerts.slice(0, 5).map((a) => (
                 <div key={a.id} className="px-4 py-3" style={{ borderBottom: "1px solid rgba(255,255,255,.05)", borderLeft: `3px solid ${a.color}` }}>
@@ -182,7 +183,7 @@ export default function AskPulse() {
               <div className="text-[17px] font-bold tracking-[-.3px]">Ask Pulse</div>
               <div className="flex items-center gap-1.5 text-[12px] text-white/50">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: "#16A34A", boxShadow: "0 0 7px #16A34A" }} />
-                {busy ? "Thinking…" : "Connected to live TTC data"}
+                {busy ? "Thinking…" : "Answers from live TTC data"}
               </div>
             </div>
           </div>

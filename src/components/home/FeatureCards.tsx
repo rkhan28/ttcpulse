@@ -1,10 +1,12 @@
 "use client";
 
-import { useTicker, useDemoChat } from "@/lib/hooks";
+import { useTicker, useDemoChat, useLiveBoard, useAlerts } from "@/lib/hooks";
 import { Bus } from "lucide-react";
 
 export default function FeatureCards() {
-  const board = useTicker();
+  const { board, status: boardStatus } = useTicker();
+  const { counts } = useLiveBoard();
+  const { alerts, status: alertStatus } = useAlerts();
   const boardTop = board.slice(0, 2);
   const demoMsgs = useDemoChat();
 
@@ -64,17 +66,17 @@ export default function FeatureCards() {
             </div>
             <div className="flex gap-3 px-4 py-[14px]" style={{ borderBottom: "1px solid rgba(255,255,255,.06)" }}>
               <div className="flex-1">
-                <div className="font-mono text-[24px] font-semibold" style={{ animation: "tickPulse 2s ease-in-out infinite" }}>247</div>
-                <div className="text-[11px] text-white/45">vehicles live</div>
+                <div className="font-mono text-[24px] font-semibold" style={{ animation: "tickPulse 2s ease-in-out infinite" }}>{counts?.bus ?? "–"}</div>
+                <div className="text-[11px] text-white/45">buses live</div>
               </div>
               <div className="flex-1">
-                <div className="font-mono text-[24px] font-semibold" style={{ color: "#4ADE80" }}>98%</div>
-                <div className="text-[11px] text-white/45">on time</div>
+                <div className="font-mono text-[24px] font-semibold" style={{ color: "#4ADE80" }}>{counts?.streetcar ?? "–"}</div>
+                <div className="text-[11px] text-white/45">streetcars live</div>
               </div>
             </div>
             {boardTop.map((b) => (
               <div key={b.id} className="flex items-center gap-2.5 px-4 py-[11px]" style={{ borderBottom: "1px solid rgba(255,255,255,.05)" }}>
-                <span className="inline-flex items-center justify-center min-w-[34px] h-[34px] px-[9px] rounded-[9px] font-bold text-[12px]" style={{ color: b.tcol, background: b.color }}>{b.badge}</span>
+                <span className="inline-flex items-center justify-center min-w-[34px] h-[34px] px-[9px] rounded-[9px] font-bold text-[12px]" style={{ color: "#fff", background: b.color }}>{b.badge}</span>
                 <div className="flex-1 min-w-0">
                   <div className="text-[12.5px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{b.dest}</div>
                   <div className="text-[10.5px] text-white/40">{b.dir}</div>
@@ -85,7 +87,7 @@ export default function FeatureCards() {
           </div>
 
           <div className="absolute bottom-[30px] left-[30px] max-w-[380px] px-5 py-4 rounded-2xl text-[15px] leading-[1.5] text-white/[.78]" style={{ background: "rgba(20,20,20,.85)", backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,.08)" }}>
-            See buses, streetcars, and trains where available in real time.
+            See every bus and streetcar the TTC is reporting, in real time.
           </div>
         </div>
 
@@ -109,12 +111,13 @@ export default function FeatureCards() {
                 </span>
                 <span className="font-mono text-[11px] text-white/40">live</span>
               </div>
+              {!board.length && <div className="px-[18px] py-10 text-center text-[13.5px] text-white/55">{boardStatus === "error" ? "Can\u2019t reach the live feed right now." : boardStatus === "loading" ? "Loading live arrivals…" : "No arrivals predicted right now."}</div>}
               {board.map((b) => (
                 <div key={b.id} className="flex items-center gap-3 px-[18px] py-[13px]" style={{ borderBottom: "1px solid rgba(255,255,255,.05)" }}>
-                  <span className="inline-flex items-center justify-center min-w-10 h-10 px-[11px] rounded-[10px] font-bold text-[13px]" style={{ color: b.tcol, background: b.color }}>{b.badge}</span>
+                  <span className="inline-flex items-center justify-center min-w-10 h-10 px-[11px] rounded-[10px] font-bold text-[13px]" style={{ color: "#fff", background: b.color }}>{b.badge}</span>
                   <div className="flex-1 min-w-0">
                     <div className="text-[14px] font-semibold">{b.dest}</div>
-                    <div className="text-[11.5px] text-white/[.42]">{b.dir}</div>
+                    <div className="text-[11.5px] text-white/[.42] truncate">{b.dir}</div>
                     <div className="h-[3px] rounded-sm mt-[7px] overflow-hidden" style={{ background: "rgba(255,255,255,.08)" }}>
                       <div className="h-full rounded-sm" style={{ width: b.prog, background: b.color, transition: "width 1s linear" }} />
                     </div>
@@ -145,22 +148,18 @@ export default function FeatureCards() {
               <div className="flex items-center justify-between px-0.5">
                 <span className="flex items-center gap-2 text-[13px] font-semibold text-white/85">
                   <span className="w-[7px] h-[7px] rounded-full" style={{ background: "#DC2626", boxShadow: "0 0 7px #DC2626", animation: "blink 1.6s ease-in-out infinite" }} />
-                  3 active alerts
+                  {alertStatus === "loading" ? "Checking alerts" : alertStatus === "error" && !alerts.length ? "Alerts feed unavailable" : `${alerts.length} active notices`}
                 </span>
                 <span className="font-mono text-[11px] text-white/40">live</span>
               </div>
-              {[
-                { bar: "#DC2626", title: "Line 2 — Minor delays", chip: "Major", chipBg: "rgba(220,38,38,.18)", chipFg: "#F87171", desc: "Signal work between Broadview and Castle Frank.", upd: "updated 4 min ago" },
-                { bar: "#F59E0B", title: "504 King — Short turning", chip: "Minor", chipBg: "rgba(245,158,11,.18)", chipFg: "#FBBF24", desc: "Some cars short-turning at Church near Spadina.", upd: "updated 12 min ago" },
-                { bar: "#2563EB", title: "36 Finch West — Detour", chip: "Info", chipBg: "rgba(37,99,235,.18)", chipFg: "#60A5FA", desc: "Via Sentinel Rd around watermain repair.", upd: "updated 31 min ago" },
-              ].map((a, i) => (
-                <div key={i} className="rounded-md px-[18px] py-[14px]" style={{ borderLeft: `3px solid ${a.bar}`, background: "#111" }}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[14px] font-semibold">{a.title}</span>
-                    <span className="text-[11px] px-2 py-[3px] rounded-full font-semibold" style={{ background: a.chipBg, color: a.chipFg }}>{a.chip}</span>
+              {alerts.slice(0, 3).map((a) => (
+                <div key={a.id} className="rounded-md px-[18px] py-[14px]" style={{ borderLeft: `3px solid ${a.color}`, background: "#111" }}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] font-semibold truncate">{a.title}</span>
+                    <span className="text-[11px] px-2 py-[3px] rounded-full font-semibold capitalize text-white/85 flex-none" style={{ background: `${a.color}40` }}>{a.sev}</span>
                   </div>
-                  <div className="text-[12.5px] text-white/50 mt-1.5 leading-[1.45]">{a.desc}</div>
-                  <div className="font-mono text-[10.5px] text-white/[.35] mt-2">{a.upd}</div>
+                  <div className="text-[12.5px] text-white/50 mt-1.5 leading-[1.45] line-clamp-2">{a.desc}</div>
+                  <div className="font-mono text-[10.5px] text-white/50 mt-2">{a.updated}</div>
                 </div>
               ))}
             </div>
@@ -174,6 +173,7 @@ export default function FeatureCards() {
             <div className="flex-1 md:max-w-[44%] min-w-0">
               <div className="flex gap-2">
                 <span className="px-3 py-1.5 rounded-full font-mono text-[11px] text-white/75" style={{ border: "1px solid rgba(255,255,255,.18)" }}>AI Assistant</span>
+                <span className="px-3 py-1.5 rounded-full font-mono text-[11px] text-white/75" style={{ border: "1px solid rgba(255,255,255,.18)" }}>Example chat</span>
                 <span className="px-3 py-1.5 rounded-full font-mono text-[11px] text-white/75" style={{ border: "1px solid rgba(255,255,255,.18)" }}>Commute</span>
               </div>
               <h3 className="text-[clamp(34px,4vw,50px)] font-bold tracking-[-1.5px] my-[18px] leading-[1.02]">Ask Pulse</h3>

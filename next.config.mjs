@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 
-// Security headers applied to every response. Kept conservative so the Leaflet
-// map (CARTO tiles) and the Ask Pulse streaming endpoint keep working.
+// Security headers applied to every response. Kept conservative so the MapLibre
+// map (OpenFreeMap tiles) and the Ask Pulse streaming endpoint keep working.
 const securityHeaders = [
   { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'" },
   { key: "X-Content-Type-Options", value: "nosniff" },

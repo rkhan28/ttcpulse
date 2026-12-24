@@ -84,7 +84,7 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "get_nearby_vehicles",
-      description: "List live TTC vehicles (buses, streetcars, trains) near a place. Omit `near` to use the user's current location (preferred when they say 'near me' / don't name a place).",
+      description: "List live TTC buses and streetcars near a place. Omit `near` to use the user's current location (preferred when they say 'near me' / don't name a place).",
       parameters: {
         type: "object",
         properties: {
@@ -181,10 +181,10 @@ async function runTool(name: string, input: Record<string, unknown>, loc?: Loc):
       next: "Live",
       then: "—",
       updated: "now",
-      status: v.status,
+      status: "Live position",
       color: v.color,
     }));
-    const list = ranked.map((v) => ({ route: v.label, mode: v.type, line: v.line, status: v.status }));
+    const list = ranked.map((v) => ({ route: v.label, mode: v.type, line: v.line }));
     return { result: { near, resolvedNear: place?.name ?? null, vehicles: list }, cards };
   }
 

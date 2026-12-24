@@ -1,17 +1,17 @@
 // Server-only TTC GTFS-Realtime data layer.
 // Fetches the protobuf feeds, decodes them, maps to the app's TS types, and
-// caches results for ~10s. Callers handle the mock fallback on failure.
+// caches results for ~10s. Failures throw; the API routes report them as degraded.
 import "server-only";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import type { Vehicle, AlertItem, ArrivalCard, Mode, TripDetail, TripStop } from "./data";
-import { resolveStopIds, routeInfo, routeMode, stopById } from "./gtfs-static";
+import type { Vehicle, AlertItem, ArrivalCard, Mode, PlanOption, TripDetail, TripStop } from "./data";
+import { resolveStopIds, routeInfo, routeMode, stopById, stopsNear } from "./gtfs-static";
 import { getServiceAlerts } from "./ttc-alerts";
 
 const { transit_realtime } = GtfsRealtimeBindings;
 type FeedEntity = NonNullable<ReturnType<typeof transit_realtime.FeedMessage.decode>["entity"]>[number];
 
 export const CACHE_TTL_MS = 10_000;
-const FEED_TIMEOUT_MS = 15_000; // TTC feeds can be slow; avoid false "unavailable"
+const FEED_TIMEOUT_MS = 12_000; // TTC feeds can be slow; avoid false "unavailable"
 const MAX_CACHE_KEYS = 400; // bound the per-trip/per-stop cache so it can't grow unbounded
 
 // Greater Toronto bounding box — drops stray/garage coordinates from the feed
@@ -26,11 +26,21 @@ interface CacheEntry<T> {
   expires: number;
 }
 const cache = new Map<string, CacheEntry<unknown>>();
+// Requests that arrive while a key is being produced share that one promise, so a
+// burst of riders never turns into a burst of multi-megabyte feed downloads.
+const inFlight = new Map<string, Promise<unknown>>();
 
 async function cached<T>(key: string, producer: () => Promise<T>): Promise<T> {
   const hit = cache.get(key) as CacheEntry<T> | undefined;
   if (hit && hit.expires > Date.now()) return hit.value;
-  const value = await producer();
+  const pending = inFlight.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const job = producer().then((value) => remember(key, value)).finally(() => inFlight.delete(key));
+  inFlight.set(key, job);
+  return job;
+}
+
+function remember<T>(key: string, value: T): T {
   // Bound the map so per-stop / per-trip keys can't accumulate unbounded. Drop
   // expired entries first; if a burst of still-fresh distinct keys keeps it over
   // the cap, evict oldest-inserted (Map preserves insertion order) until under.
@@ -47,7 +57,13 @@ async function cached<T>(key: string, producer: () => Promise<T>): Promise<T> {
   return value;
 }
 
-async function fetchFeed(url: string): Promise<FeedEntity[]> {
+// The decoded feed itself is cached: every stop, trip and plan lookup reads the
+// same trip-updates message rather than downloading its own copy.
+function fetchFeed(url: string): Promise<FeedEntity[]> {
+  return cached(`feed:${url}`, () => downloadFeed(url));
+}
+
+async function downloadFeed(url: string): Promise<FeedEntity[]> {
   let lastErr: unknown;
   // One quick retry — the TTC feeds occasionally drop a connection mid-handshake.
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -68,12 +84,16 @@ async function fetchFeed(url: string): Promise<FeedEntity[]> {
   throw lastErr;
 }
 
-function envUrl(name: string): string {
-  const url = process.env[name];
-  if (!url) throw new Error(`Missing env var ${name}`);
-  return url;
-}
+// These feeds are public and need no key, so the app works with no configuration.
+const DEFAULT_FEEDS = {
+  TTC_GTFS_RT_VEHICLES: "https://bustime.ttc.ca/gtfsrt/vehicles",
+  TTC_GTFS_RT_TRIPS: "https://bustime.ttc.ca/gtfsrt/trips",
+  TTC_GTFS_RT_ALERTS: "https://bustime.ttc.ca/gtfsrt/alerts",
+} as const;
 
+function envUrl(name: keyof typeof DEFAULT_FEEDS): string {
+  return process.env[name]?.trim() || DEFAULT_FEEDS[name];
+}
 
 const STREETCAR = new Set([501, 503, 504, 505, 506, 508, 509, 510, 511, 512, 301, 304, 305, 306, 310]);
 const SUBWAY: Record<string, { color: string; tc: string; line: string }> = {
@@ -135,9 +155,15 @@ type Long = { toNumber(): number };
 
 
 // Last successfully-decoded vehicle set, kept so a brief TTC feed outage serves
-// slightly-stale REAL positions instead of collapsing to the tiny mock set.
+// slightly-stale REAL positions instead of an empty map. Each vehicle keeps its own report time.
 let lastGoodVehicles: { at: number; value: Vehicle[] } | null = null;
 const LAST_GOOD_MAX_AGE_MS = 5 * 60_000;
+const MAX_REPORT_AGE_SEC = 15 * 60; // older GPS reports are parked or lost vehicles
+
+// GTFS-RT OccupancyStatus -> rider-friendly text.
+const OCCUPANCY: Record<number, string> = {
+  0: "Empty", 1: "Many seats", 2: "Few seats", 3: "Standing room", 4: "Very crowded", 5: "Full", 6: "Not boarding",
+};
 
 export async function getVehicles(): Promise<Vehicle[]> {
   try {
@@ -154,7 +180,8 @@ export async function getVehicles(): Promise<Vehicle[]> {
 async function getVehiclesLive(): Promise<Vehicle[]> {
   return cached("vehicles", async () => {
     const entities = await fetchFeed(envUrl("TTC_GTFS_RT_VEHICLES"));
-    const vehicles: Vehicle[] = [];
+    const nowSec = Date.now() / 1000;
+    const byId = new Map<string, Vehicle>();
     for (const e of entities) {
       const v = e.vehicle;
       const pos = v?.position;
@@ -162,42 +189,40 @@ async function getVehiclesLive(): Promise<Vehicle[]> {
       if (!inGTA(pos.latitude, pos.longitude)) continue; // drop stray/garage coords
       const routeId = v.trip?.routeId ?? "";
       if (!routeId) continue; // not in service (no assigned route) — skip
+      // protobufjs reports unset numbers as 0, so 0 means "no timestamp".
+      const ts = Number(v.timestamp ?? 0) || undefined;
+      if (ts && nowSec - ts > MAX_REPORT_AGE_SEC) continue;
       const c = classify(routeId);
-      const seq = v.currentStopSequence;
-      vehicles.push({
-        // Fleet number is stable + unique across polls; entity id is a volatile
-        // sequential index, so we must key on the fleet number to track a vehicle.
-        id: v.vehicle?.id || e.id || `${routeId}-${pos.latitude},${pos.longitude}`,
+      // Fleet number is stable + unique across polls; entity id is a volatile
+      // sequential index, so we must key on the fleet number to track a vehicle.
+      const id = v.vehicle?.id || e.id || `${routeId}-${pos.latitude},${pos.longitude}`;
+      const prev = byId.get(id);
+      if (prev && (prev.ts ?? 0) >= (ts ?? 0)) continue; // keep the newest report
+      const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+      byId.set(id, {
+        id,
         type: c.type,
         label: c.label,
         color: c.color,
         tc: c.tc,
-        lat: pos.latitude,
-        lng: pos.longitude,
-        bearing: pos.bearing ?? undefined,
+        lat: +pos.latitude.toFixed(6),
+        lng: +pos.longitude.toFixed(6),
+        bearing: has(pos, "bearing") && pos.bearing != null ? Math.round(pos.bearing) : undefined,
         line: c.line,
-        dest: c.line,
-        next: "—",
-        eta: "live",
-        upd: ago(v.timestamp as number | Long | null | undefined),
-        status: "On time",
-        routeId: routeId || undefined,
-        tripId: v.trip?.tripId ?? undefined,
-        seq: seq == null ? undefined : Number(seq),
-        speed: pos.speed == null ? undefined : Number(pos.speed),
-        occupancy: v.occupancyStatus != null ? String(v.occupancyStatus) : undefined,
+        ts,
+        routeId,
+        tripId: v.trip?.tripId || undefined,
+        speed: has(pos, "speed") && pos.speed != null ? +Number(pos.speed).toFixed(1) : undefined,
+        occupancy: has(v, "occupancyStatus") && v.occupancyStatus != null ? OCCUPANCY[Number(v.occupancyStatus)] : undefined,
       });
     }
-    // Return the full in-GTA set (~1.5k). The route handler slices to the
-    // nearest N to the caller's location so the "Nearby" panel is accurate
-    // wherever the user is, not just downtown.
+    const vehicles = [...byId.values()];
     if (vehicles.length) lastGoodVehicles = { at: Date.now(), value: vehicles };
     return vehicles;
   });
 }
 
-// Nearest `limit` vehicles to a point, closest first. Used by /api/vehicles so
-// the Nearby list reflects the user's actual location. Longitude is scaled by
+// Nearest `limit` vehicles to a point, closest first. Longitude is scaled by
 // cos(latitude) so a degree of longitude and a degree of latitude are compared
 // on the same km footing (at Toronto's ~43.7°, 1° lng ≈ 0.72° lat of ground
 // distance); without this the ranking over-weights east-west separation.
@@ -320,6 +345,11 @@ async function getAlertsRT(): Promise<AlertItem[]> {
   });
 }
 
+// Predicted unix seconds at a stop, or 0 when the feed gives none.
+function stopTime(stu: { arrival?: { time?: unknown } | null; departure?: { time?: unknown } | null }): number {
+  return Number(stu.arrival?.time ?? 0) || Number(stu.departure?.time ?? 0) || 0;
+}
+
 // Real arrivals for a human stop/station name: resolve the name to GTFS stop IDs
 // via the static feed, then read the live trip-updates feed for those IDs.
 // Returns [] when the name can't be resolved or has no real-time data (e.g.
@@ -331,42 +361,52 @@ export async function getArrivals(stop: string): Promise<ArrivalCard[]> {
 
     const entities = await fetchFeed(envUrl("TTC_GTFS_RT_TRIPS"));
     const nowSec = Date.now() / 1000;
-    type Pending = { route: string; etas: number[] };
+    // Group by route AND terminus: both directions of a route often share a station
+    // name, and merging them would show a bus going the wrong way.
+    type Pending = { route: string; dest: string; times: number[] };
     const byRoute = new Map<string, Pending>();
 
     for (const e of entities) {
       const tu = e.tripUpdate;
       if (!tu) continue;
       const routeId = tu.trip?.routeId ?? "";
-      for (const stu of tu.stopTimeUpdate ?? []) {
+      const updates = tu.stopTimeUpdate ?? [];
+      const lastStop = updates[updates.length - 1]?.stopId;
+      const dest = stopById(lastStop)?.name ?? "";
+      for (const stu of updates) {
         if (!stu.stopId || !ids.has(stu.stopId)) continue;
-        const t = stu.arrival?.time ?? stu.departure?.time;
-        if (t == null) continue;
-        const etaMin = Math.max(0, Math.round((Number(t) - nowSec) / 60));
-        const p = byRoute.get(routeId) ?? { route: routeId, etas: [] };
-        p.etas.push(etaMin);
-        byRoute.set(routeId, p);
+        if (stu.stopId === lastStop && updates.length > 1) continue; // ends here: nothing to board
+        const t = stopTime(stu);
+        if (!t || t < nowSec - 30) continue; // no prediction, or already departed
+        const key = `${routeId}|${dest}`;
+        const p = byRoute.get(key) ?? { route: routeId, dest, times: [] };
+        p.times.push(t);
+        byRoute.set(key, p);
+        break; // one arrival per trip, even when several bays share the name
       }
     }
 
-    const cards: ArrivalCard[] = [];
+    const mins = (t: number) => Math.max(0, Math.round((t - nowSec) / 60));
+    const cards: (ArrivalCard & { at: number })[] = [];
     for (const p of byRoute.values()) {
-      const etas = p.etas.sort((a, b) => a - b);
+      const times = p.times.sort((a, b) => a - b);
       const c = classify(p.route);
+      const first = mins(times[0]);
       cards.push({
         route: c.label,
         routeName: c.line,
         stop,
-        direction: "Live",
-        next: etas[0] === 0 ? "Due" : `${etas[0]} min`,
-        then: etas.slice(1, 3).map((m) => `${m} min`).join(", ") || "—",
+        direction: p.dest ? `To ${p.dest}` : "Live",
+        next: first === 0 ? "Due" : `${first} min`,
+        then: times.slice(1, 3).map((t) => `${mins(t)} min`).join(", ") || "—",
         updated: "just now",
-        status: "On time",
+        status: "Live prediction",
         color: c.color,
+        at: times[0],
       });
     }
-    cards.sort((a, b) => (a.next === "Due" ? 0 : parseInt(a.next)) - (b.next === "Due" ? 0 : parseInt(b.next)));
-    return cards.slice(0, 8);
+    cards.sort((a, b) => a.at - b.at);
+    return cards.slice(0, 12);
   });
 }
 
@@ -393,8 +433,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail | null> 
     for (const stu of tu.stopTimeUpdate ?? []) {
       const rec = stopById(stu.stopId);
       if (!rec) continue; // can't place this stop on the map — skip it
-      const t = stu.arrival?.time ?? stu.departure?.time;
-      const time = t == null ? 0 : Number(t);
+      const time = stopTime(stu);
       const etaMin = Math.round((time - nowSec) / 60);
       stops.push({
         seq: stu.stopSequence == null ? stops.length : Number(stu.stopSequence),
@@ -423,4 +462,62 @@ export async function getTripDetail(tripId: string): Promise<TripDetail | null> 
       updated: new Date().toISOString(),
     };
   });
+}
+
+const WALK_M_PER_MIN = 75;
+const WALK_DETOUR = 1.3; // streets are not straight lines
+const walkMin = (m: number) => Math.round((m * WALK_DETOUR) / WALK_M_PER_MIN);
+
+/**
+ * Direct (no-transfer) rides between two points, from live trip predictions.
+ * It only knows trips currently in the feed, so an empty list means "no direct
+ * surface ride right now", not "impossible": the subway is not covered.
+ */
+export async function planDirect(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<PlanOption[]> {
+  const near = stopsNear(from.lat, from.lng, 600);
+  const far = stopsNear(to.lat, to.lng, 600);
+  if (!near.size || !far.size) return [];
+  const entities = await fetchFeed(envUrl("TTC_GTFS_RT_TRIPS"));
+  const nowSec = Date.now() / 1000;
+  const options: PlanOption[] = [];
+
+  for (const e of entities) {
+    const tu = e.tripUpdate;
+    const updates = tu?.stopTimeUpdate ?? [];
+    let board: { i: number; id: string; time: number; walk: number } | null = null;
+    let alight: { i: number; id: string; time: number; walk: number; arrive: number } | null = null;
+    for (let i = 0; i < updates.length; i++) {
+      const id = updates[i].stopId ?? "";
+      const time = stopTime(updates[i]);
+      if (!time) continue;
+      const wTo = near.get(id);
+      // Board at the closest stop we can still walk to in time.
+      if (!alight && wTo != null) {
+        const walk = walkMin(wTo);
+        if (time >= nowSec + walk * 60 && (!board || walk < board.walk)) {
+          board = { i, id, time, walk };
+          continue;
+        }
+      }
+      const wFrom = far.get(id);
+      if (board && wFrom != null) {
+        const walk = walkMin(wFrom);
+        const arrive = time + walk * 60;
+        if (!alight || arrive < alight.arrive) alight = { i, id, time, walk, arrive };
+      }
+    }
+    if (!board || !alight) continue;
+    const a = stopById(board.id)!;
+    const b = stopById(alight.id)!;
+    const c = classify(tu?.trip?.routeId ?? "");
+    options.push({
+      tripId: tu?.trip?.tripId ?? "",
+      route: c.label, routeName: c.line, type: c.type, color: c.color, tc: c.tc,
+      board: { name: a.name, lat: a.lat, lng: a.lon, time: board.time },
+      alight: { name: b.name, lat: b.lat, lng: b.lon, time: alight.time },
+      walkToMin: board.walk, walkFromMin: alight.walk,
+      stops: alight.i - board.i, arrive: alight.arrive,
+    });
+  }
+  return options.sort((x, y) => x.arrive - y.arrive).slice(0, 5);
 }

@@ -1,25 +1,19 @@
 import { NextResponse } from "next/server";
-import { ALERTS, type AlertsResponse } from "@/lib/data";
+import type { AlertsResponse } from "@/lib/data";
 import { getAlerts } from "@/lib/gtfs";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
-// Live service alerts scraped from the official ttc.ca feed (route disruptions,
-// elevator/escalator, and planned service changes). `?fresh=1` forces a re-scrape
-// so a manual Refresh always pulls the latest straight from TTC.
+// Live service alerts from the feed behind ttc.ca. `?fresh=1` skips the short
+// server cache so a manual Refresh always pulls the latest.
 export async function GET(req: Request) {
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
+  const updated = new Date().toISOString();
   try {
-    const alerts = await getAlerts(fresh);
-    const body: AlertsResponse = {
-      alerts: alerts.length ? alerts : ALERTS,
-      degraded: alerts.length === 0,
-      updated: new Date().toISOString(),
-    };
-    return NextResponse.json(body);
+    return NextResponse.json<AlertsResponse>({ alerts: await getAlerts(fresh), degraded: false, updated });
   } catch (err) {
-    console.error("/api/alerts failed, serving mock:");
-    const body: AlertsResponse = { alerts: ALERTS, degraded: true, updated: new Date().toISOString() };
-    return NextResponse.json(body);
+    console.error("/api/alerts failed:", err instanceof Error ? err.message : "unknown error");
+    return NextResponse.json<AlertsResponse>({ alerts: [], degraded: true, updated });
   }
 }

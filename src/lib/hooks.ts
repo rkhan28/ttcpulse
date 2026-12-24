@@ -1,70 +1,78 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import {
-  ALERTS,
-  AlertItem,
-  AlertsResponse,
-  ArrivalCard,
-  ArrivalsResponse,
-  BOARD_SEED,
-  BoardSeed,
-  BoardView,
-  computeBoard,
-  DEMO_MSGS,
-  VehiclesResponse,
-} from "./data";
+import { AlertItem, AlertsResponse, ArrivalCard, ArrivalsResponse, DEMO_MSGS, VehiclesResponse } from "./data";
 
-/** Maps a live arrival card to the ticking-board seed shape. */
-function arrivalToSeed(a: ArrivalCard, i: number): BoardSeed {
-  const n = a.next.toLowerCase();
-  const secs = n.includes("due") ? 20 : (parseInt(n, 10) || 2) * 60;
-  return { id: `${a.route}-${i}`, badge: a.route, color: a.color, mode: "", dest: a.routeName, dir: a.direction, base: secs, secs };
+/** Runs `load` now and every `ms`, skipping ticks while the tab is hidden. */
+export function usePoll(load: () => void, ms: number) {
+  useEffect(() => {
+    load();
+    const id = setInterval(() => { if (!document.hidden) load(); }, ms);
+    const onShow = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, [load, ms]);
 }
 
-/**
- * Live ticking arrivals board. Polls /api/arrivals and decrements every second.
- * Falls back to the mock seed whenever the feed is degraded so the visual design
- * is unchanged until real live arrivals are available.
- */
-export function useTicker(stop = "Finch West Station"): BoardView[] {
-  const [boards, setBoards] = useState<BoardSeed[]>(BOARD_SEED);
+export type FeedStatus = "loading" | "ready" | "error";
 
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/arrivals?stop=${encodeURIComponent(stop)}`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data: ArrivalsResponse = await res.json();
-        if (!active || data.degraded || !data.arrivals.length) return; // keep mock seed
-        setBoards(data.arrivals.map(arrivalToSeed));
-      } catch {
-        /* keep current boards */
-      }
-    };
-    load();
-    const id = setInterval(load, 12_000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
+export interface BoardView {
+  id: string;
+  badge: string;
+  color: string;
+  dest: string;
+  dir: string;
+  mins: string;
+  unit: string;
+  prog: string;
+}
+
+/** Live arrivals for one stop, counting down every second between polls. */
+export function useTicker(stop = "Finch West Station"): { board: BoardView[]; status: FeedStatus } {
+  const [arrivals, setArrivals] = useState<ArrivalCard[]>([]);
+  const [status, setStatus] = useState<FeedStatus>("loading");
+  const [now, setNow] = useState(0);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/arrivals?stop=${encodeURIComponent(stop)}`, { cache: "no-store" });
+      const data: ArrivalsResponse = await res.json();
+      if (!res.ok || data.degraded) throw new Error("feed unavailable");
+      setArrivals(data.arrivals);
+      setStatus("ready");
+    } catch {
+      setStatus("error");
+    }
   }, [stop]);
+  usePoll(load, 15_000);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setBoards((prev) =>
-        prev.map((b) => {
-          let secs = b.secs - 1;
-          if (secs <= 0) secs = b.base + Math.floor(Math.random() * 40 - 20);
-          return { ...b, secs };
-        })
-      );
-    }, 1000);
+    setNow(Date.now() / 1000);
+    const id = setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => clearInterval(id);
   }, []);
 
-  return computeBoard(boards);
+  const board = arrivals
+    .filter((a) => a.at != null && a.at > now - 20)
+    .slice(0, 4)
+    .map((a) => {
+      const secs = Math.max(0, a.at! - now);
+      const due = secs <= 30;
+      return {
+        id: `${a.route}-${a.direction}`,
+        badge: a.route,
+        color: a.color,
+        dest: a.routeName,
+        dir: a.direction,
+        mins: due ? "Due" : String(Math.ceil(secs / 60)),
+        unit: due ? "now" : "min",
+        prog: `${Math.max(4, 100 - (secs / 1200) * 100)}%`, // fills as it approaches
+      };
+    });
+  return { board, status };
 }
 
 export interface BoardItem {
@@ -76,47 +84,28 @@ export interface BoardItem {
   sub: string;
 }
 
-const DOWNTOWN = { lat: 43.6532, lng: -79.3832 };
+/** Fleet totals plus the vehicles nearest downtown, for previews. */
+export function useLiveBoard(): { items: BoardItem[]; counts: VehiclesResponse["counts"] | null; status: FeedStatus } {
+  const [items, setItems] = useState<BoardItem[]>([]);
+  const [counts, setCounts] = useState<VehiclesResponse["counts"] | null>(null);
+  const [status, setStatus] = useState<FeedStatus>("loading");
 
-/** Live in-service vehicles nearest downtown, for the "Smart arrivals" panel. */
-export function useLiveBoard(): BoardItem[] {
-  const [items, setItems] = useState<BoardItem[]>(() =>
-    BOARD_SEED.map((b) => ({
-      id: b.id,
-      badge: b.badge,
-      color: b.color,
-      tcol: b.color === "#F7C400" ? "#1F2937" : "#fff",
-      dest: b.dest,
-      sub: b.dir,
-    }))
-  );
-
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await fetch("/api/vehicles", { cache: "no-store" });
-        if (!res.ok) return;
-        const data: VehiclesResponse = await res.json();
-        if (!active || data.degraded || !data.vehicles.length) return;
-        const top = [...data.vehicles]
-          .sort((a, b) => (a.lat - DOWNTOWN.lat) ** 2 + (a.lng - DOWNTOWN.lng) ** 2 - ((b.lat - DOWNTOWN.lat) ** 2 + (b.lng - DOWNTOWN.lng) ** 2))
-          .slice(0, 6)
-          .map((v) => ({ id: v.id, badge: v.label, color: v.color, tcol: v.tc, dest: v.line, sub: v.status }));
-        if (top.length) setItems(top);
-      } catch {
-        /* keep current */
-      }
-    };
-    load();
-    const id = setInterval(load, 12_000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/vehicles?limit=6", { cache: "no-store" });
+      const data: VehiclesResponse = await res.json();
+      if (!res.ok || data.degraded) throw new Error("feed unavailable");
+      setItems(data.vehicles.map((v) => ({
+        id: v.id, badge: v.label, color: v.color, tcol: v.tc, dest: v.line, sub: v.type === "streetcar" ? "Streetcar" : "Bus",
+      })));
+      setCounts(data.counts);
+      setStatus("ready");
+    } catch {
+      setStatus("error");
+    }
   }, []);
-
-  return items;
+  usePoll(load, 15_000);
+  return { items, counts, status };
 }
 
 export interface AlertsState {
@@ -127,7 +116,7 @@ export interface AlertsState {
   refresh: () => void;
 }
 
-/** Polls /api/alerts (~15s), with a manual refresh, falling back to mock on failure. */
+/** Polls /api/alerts (~15s), with a manual refresh, keeping the last real alerts on failure. */
 export function useAlerts(): AlertsState {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -142,11 +131,11 @@ export function useAlerts(): AlertsState {
       const res = await fetch(`/api/alerts${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
       const data: AlertsResponse = await res.json();
+      if (data.degraded) throw new Error("feed unavailable");
       setAlerts(data.alerts);
       setStatus("ready");
-      setDegraded(data.degraded);
+      setDegraded(false);
     } catch {
-      setAlerts((a) => (a.length ? a : ALERTS));
       setStatus("error");
       setDegraded(true);
     } finally {
@@ -154,11 +143,8 @@ export function useAlerts(): AlertsState {
     }
   }, []);
 
-  useEffect(() => {
-    load();
-    const id = setInterval(load, 15_000);
-    return () => clearInterval(id);
-  }, [load]);
+  const poll = useCallback(() => { void load(); }, [load]);
+  usePoll(poll, 30_000);
 
   return { alerts, status, degraded, refreshing, refresh: () => load(true) };
 }
